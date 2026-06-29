@@ -1,0 +1,11 @@
+.build/
+.swiftpm/
+Package.resolved
+presets/
+recordings/
+dist/
+*.m4a
+*.wav
+*.caf
+*.bak
+.DS_Store

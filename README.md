@@ -1,0 +1,139 @@
+# vmixer (macOS)
+
+A CLI virtual audio mixer for macOS — the native counterpart of the Windows tool in
+[`../windows`](../windows). It captures **system (output) audio** via Core Audio process
+taps plus one or more **microphone / line inputs**, mixes them with per-input volume, and
+lets you **record the mix to M4A (AAC)** and/or **monitor** it live through another output
+device.
+
+Uses only Apple frameworks (Core Audio + AVFoundation) — **no virtual audio driver required**
+(no BlackHole/Soundflower install).
+
+> **Scope:** like the Windows tool, the mix goes to a **recording** and/or **live monitor**
+> only — it is not exposed as a virtual microphone other apps can select.
+
+## Requirements
+
+- **macOS 14.4 or later** — Core Audio process taps and their audio-capture permission
+  landed in 14.4.
+- Swift toolchain (Xcode or Command Line Tools) to build.
+
+## Build & run
+
+```bash
+swift build -c release
+.build/release/vmixer            # interactive REPL
+
+# or, with a stable code signature (recommended — see "Permissions" below):
+Scripts/build-and-sign.sh release
+```
+
+On launch it prints the device list and a `>` prompt. Type `help` for commands. `<Tab>`
+auto-completes commands, sub-commands, device ids (`R0`/`C0`…) and input ids (`i0`…).
+
+## Permissions (important)
+
+macOS gates audio capture behind TCC privacy permissions, and a command-line tool's
+permission is attributed to the **terminal it runs in** (Terminal.app, iTerm, VS Code…),
+not to `vmixer` itself. On first capture you should see a system prompt; if it doesn't
+appear, grant your terminal access manually:
+
+- **System Settings ▸ Privacy & Security ▸ Microphone** — for mic / line inputs.
+- **System Settings ▸ Privacy & Security ▸ Screen & System Audio Recording** (Audio) — for
+  system-audio capture.
+
+`vmixer` prints a clear warning if it captures only silence (the usual sign of a missing
+grant). TCC ties grants to the binary's code signature, so build with a **stable identity**
+(`Scripts/build-and-sign.sh`) rather than re-signing ad-hoc each build, to avoid re-prompts.
+
+## Quick start
+
+```text
+add-input loopback        # capture system audio (all output)
+add-input mic C0          # add a microphone (see 'devices' for the C-index)
+vol i0 80                 # system audio down to 80%
+vol i1 120                # mic boosted to 120%
+levels                    # watch live meters (Esc/Enter/q to return)
+monitor R1                # hear the mix on a DIFFERENT device than you capture
+rec start podcast         # record → recordings/podcast.m4a
+rec stop
+open                      # reveal the recordings/ folder in Finder
+save podcast              # remember this setup as a preset
+quit
+```
+
+## Commands
+
+| Command | Description |
+|---|---|
+| `devices` | list render (`R0..`) and capture (`C0..`) devices; `*` = system default |
+| `refresh` | re-enumerate devices |
+| `add-input loopback [Rn]` | add a system-audio (loopback) input |
+| `add-input mic Cn` | add a microphone / line capture input |
+| `inputs` | list current mixer inputs (id / state / volume / device) |
+| `enable <id> on\|off` | route an input into the mix, or mute it out |
+| `vol <id> <0-200>` | set input volume (`100` = unity, up to `200` = +6 dB) |
+| `monitor Rn` / `monitor off` | play the mix out to render device `Rn`, or stop |
+| `rec start [name]` / `rec stop` | record into `recordings/` (default `mix_<timestamp>.m4a`); `.m4a` is appended if missing, and any path components in `name` are stripped |
+| `open` | open the `recordings/` folder in Finder |
+| `status` | show engine status (format, monitor, recording time, per-input list) |
+| `levels` | live per-input dBFS meters (Esc/Enter/q to return) |
+| `complete <text>` | show Tab-completion candidates for a partial command |
+| `save <name>` / `load <name>` / `presets` | manage presets (`presets/<name>.json`) |
+| `help` | in-app help |
+| `quit` / `exit` | shut down cleanly |
+
+`add-input loopback [Rn]` captures **all** system output (Core Audio taps are global, not
+per-device); the optional `Rn` is recorded for display only.
+
+## How it works
+
+```text
+ProcessTap (system audio) ─IOProc▶ ring ─▶ AVAudioSourceNode ┐
+AUHAL input (mic)         ─cb────▶ ring ─▶ AVAudioSourceNode ─┤
+                                                              ▼
+                                          mixNode ──(record tap → AAC/.m4a)
+                                             │
+                                       mainMixerNode (monitor volume) ─▶ output device
+```
+
+- Mix bus is **48 kHz / stereo / float32**; recordings are AAC `.m4a` (192 kbps) via
+  `ExtAudioFile`.
+- Each capture source runs on its own real-time callback into a lock-free C ring buffer;
+  per-input source nodes pull from those rings on the engine's clock — so the engine's own
+  render thread drives mixing, monitoring, recording, and meters (no separate pump).
+- The system tap excludes `vmixer`'s own process, so monitoring the mix does not feed back
+  into the capture.
+
+## Presets
+
+`save`/`load` use `presets/<name>.json`, schema-compatible with the Windows tool. Devices
+are matched by stable **UID** then name; inputs whose device is missing are skipped with a
+notice.
+
+## Scripting
+
+When stdin is not a TTY the line editor falls back to plain reads and `levels` prints a
+single snapshot, so you can drive `vmixer` from a pipe:
+
+```bash
+printf 'add-input loopback\nrec start out.m4a\n' | vmixer
+```
+
+## Distribution (signed / notarized)
+
+For sharing a binary, sign with a **Developer ID Application** identity + hardened runtime
+(the embedded `Info.plist` and `vmixer.entitlements` are already wired into the build), then
+notarize:
+
+```bash
+VMIXER_SIGN_IDENTITY="Developer ID Application: …" Scripts/build-and-sign.sh release
+xcrun notarytool submit <zip-of-binary> --keychain-profile <profile> --wait
+```
+
+A bare CLI binary can't be stapled directly; distribute it inside a `.zip`/`.pkg`, or via a
+Homebrew tap (build-from-source formula in `HomebrewFormula/vmixer.rb`).
+
+## License
+
+MIT (matches the Windows tool).
