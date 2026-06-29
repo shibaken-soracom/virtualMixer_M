@@ -71,7 +71,9 @@ quit
 | `add-input loopback [Rn]` | add a system-audio (loopback) input |
 | `add-input mic Cn` | add a microphone / line capture input |
 | `inputs` | list current mixer inputs (id / state / volume / device) |
-| `enable <id> on\|off` | route an input into the mix, or mute it out |
+| `mute <id>` | drop an input out of the mix without removing it (un-mute is instant; volume/id kept) |
+| `unmute <id>` | route a muted input back into the mix |
+| `remove-input <id>` | remove an input entirely and close its capture device |
 | `vol <id> <0-200>` | set input volume (`100` = unity, up to `200` = +6 dB) |
 | `monitor Rn` / `monitor off` | play the mix out to render device `Rn`, or stop |
 | `rec start [name]` / `rec stop` | record into `recordings/` (default `mix_<timestamp>.m4a`); `.m4a` is appended if missing, and any path components in `name` are stripped |

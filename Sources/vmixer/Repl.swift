@@ -10,7 +10,7 @@ final class Repl {
     private var out = StdoutStream()
 
     private let commands = [
-        "devices", "refresh", "add-input", "inputs", "enable", "vol",
+        "devices", "refresh", "add-input", "inputs", "mute", "unmute", "remove-input", "vol",
         "monitor", "rec", "status", "levels", "complete", "save", "load", "presets",
         "open", "help", "quit", "exit",
     ]
@@ -53,14 +53,24 @@ final class Repl {
             let list = engine.inputList
             if list.isEmpty { print("  (no inputs — use 'add-input')") }
             for s in list {
-                let state = s.dead ? "DEAD" : (s.enabled ? "on" : "off")
+                let state = s.dead ? "DEAD" : (s.enabled ? "on" : "muted")
                 print("  \(s.id)  [\(state)]  \(s.kind.rawValue.padding(toLength: 8, withPad: " ", startingAt: 0))  vol \(Int(s.volume * 100))%  \(s.deviceName)")
             }
 
-        case "enable":
-            try require(parts.count == 3, "usage: enable <id> on|off")
-            try engine.enable(parts[1], parts[2].lowercased() == "on")
-            print("  \(parts[1]) -> \(parts[2])")
+        case "mute":
+            try require(parts.count == 2, "usage: mute <id>")
+            try engine.enable(parts[1], false)
+            print("  \(parts[1]) muted")
+
+        case "unmute":
+            try require(parts.count == 2, "usage: unmute <id>")
+            try engine.enable(parts[1], true)
+            print("  \(parts[1]) unmuted")
+
+        case "remove-input":
+            try require(parts.count == 2, "usage: remove-input <id>")
+            try engine.removeInput(parts[1])
+            print("  removed \(parts[1])")
 
         case "vol":
             try require(parts.count == 3, "usage: vol <id> <0-200>")
@@ -212,7 +222,7 @@ final class Repl {
         }
         print("  inputs:     \(engine.inputList.count)")
         for s in engine.inputList {
-            let state = s.dead ? "DEAD" : (s.enabled ? "on" : "off")
+            let state = (s.dead ? "DEAD" : (s.enabled ? "on" : "muted")).padding(toLength: 5, withPad: " ", startingAt: 0)
             print("    \(s.id)  [\(state)]  \(s.kind.rawValue.padding(toLength: 8, withPad: " ", startingAt: 0))  vol \(Int(s.volume * 100))%  \(s.deviceName)")
         }
     }
@@ -265,10 +275,8 @@ final class Repl {
                 }
             }
             return []
-        case "enable":
-            if slot == 1 { return inputIds() }
-            if slot == 2 { return ["on", "off"] }
-            return []
+        case "mute", "unmute", "remove-input":
+            return slot == 1 ? inputIds() : []
         case "vol":
             return slot == 1 ? inputIds() : []
         case "monitor":
@@ -305,7 +313,9 @@ final class Repl {
           add-input loopback [Rn]       add a system-audio (loopback) input
           add-input mic Cn              add a microphone / line capture input
           inputs                        list current mixer inputs
-          enable <id> on|off            route an input into the mix or mute it out
+          mute <id>                     drop an input out of the mix (keeps it; un-mute is instant)
+          unmute <id>                   route a muted input back into the mix
+          remove-input <id>             remove an input entirely (closes its capture device)
           vol <id> <0-200>              set input volume (100 = unity, 200 = +6 dB)
           monitor Rn | monitor off      play the mix out to render device Rn
           rec start [name] | rec stop   record the mix to recordings/<name>.m4a (AAC)
