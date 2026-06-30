@@ -101,12 +101,14 @@ if !ProcessInfo.processInfo.isOperatingSystemAtLeast(
 }
 
 let args = CommandLine.arguments
-let command = args.count >= 2 ? args[1] : ""
+// A leading flag (currently only --no-restore) means "enter the REPL" rather than a subcommand.
+let firstArg = args.count >= 2 ? args[1] : ""
+let command = firstArg.hasPrefix("-") ? "" : firstArg
 
 switch command {
 case "", "repl":
     let repl = Repl()
-    repl.run()
+    repl.run(restore: !args.contains("--no-restore"))
 
 case "devices":
     var out = StdoutStream()

@@ -4,6 +4,8 @@ Package.resolved
 presets/
 recordings/
 dist/
+session.json
+session.json.tmp
 *.m4a
 *.wav
 *.caf

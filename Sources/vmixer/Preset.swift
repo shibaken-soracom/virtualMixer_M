@@ -62,3 +62,56 @@ enum PresetStore {
         }
     }
 }
+
+/// Outcome of trying to load the auto-saved session file at startup.
+enum SessionLoadStatus {
+    case none                  // no session file (first run, or it was cleared)
+    case ok(MixerConfig)       // a valid session, ready to apply
+    case corrupt(String)       // file present but unreadable (bad JSON / IO error); detail attached
+    case tooNew(Int)           // file from a newer schema version than this build understands
+}
+
+/// Persists and restores the "last session" — the live mixer state, auto-snapshotted on every
+/// change and reloaded on next startup. Stored as a single `session.json` in the working
+/// directory, deliberately outside `presets/` so it never shows up in the `presets` list.
+/// Reuses `MixerConfig` for serialisation; writes are atomic so a crash mid-write can't truncate it.
+enum SessionStore {
+    static let path = "session.json"
+    static let currentVersion = 1
+    private static var url: URL { URL(fileURLWithPath: path) }
+    private static var backupURL: URL { URL(fileURLWithPath: path + ".bak") }
+
+    /// Atomically write the session (Foundation writes to a temp file then renames), so a crash
+    /// mid-write leaves the previous `session.json` intact rather than truncated.
+    static func save(_ config: MixerConfig) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(config)
+        try data.write(to: url, options: .atomic)
+    }
+
+    /// Attempt to load the session file. Never throws — a bad file must not block startup.
+    static func tryLoad() -> SessionLoadStatus {
+        guard FileManager.default.fileExists(atPath: path) else { return .none }
+        do {
+            let data = try Data(contentsOf: url)
+            let config = try JSONDecoder().decode(MixerConfig.self, from: data)
+            if config.version > currentVersion { return .tooNew(config.version) }
+            return .ok(config)
+        } catch {
+            return .corrupt("\(error)")
+        }
+    }
+
+    /// Delete the session file (used by the `forget` command). No-op if absent.
+    static func clear() {
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// Move a corrupt session aside to `session.json.bak` so it is neither retried on the next
+    /// launch nor silently overwritten, and remains available for inspection. Best effort.
+    static func backupCorrupt() {
+        try? FileManager.default.removeItem(at: backupURL)
+        try? FileManager.default.moveItem(at: url, to: backupURL)
+    }
+}

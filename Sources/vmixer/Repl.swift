@@ -11,14 +11,29 @@ final class Repl {
 
     private let commands = [
         "devices", "refresh", "add-input", "inputs", "mute", "unmute", "remove-input", "vol",
-        "monitor", "rec", "status", "levels", "complete", "save", "load", "presets",
+        "monitor", "rec", "status", "levels", "complete", "save", "load", "presets", "forget",
         "open", "help", "quit", "exit",
     ]
 
-    func run() {
+    func run(restore: Bool = true) {
         printBanner()
         catalog.print(to: &out)
         printHelp()
+
+        // Restore the previous session BEFORE subscribing below, so the restore itself does not
+        // re-save — keeping any temporarily-missing devices in the file for next time.
+        if restore {
+            restoreSession()
+        } else {
+            print("(--no-restore: skipping session restore)")
+        }
+
+        // From here on, auto-save the live state on every change (atomic write; failures non-fatal).
+        engine.onChange = { [weak self] in
+            guard let self else { return }
+            do { try SessionStore.save(self.engine.exportConfig()) }
+            catch { print("WARN: could not save session: \(error)") }
+        }
 
         // Strong capture is safe: the editor is local to run(), so it never outlives self.
         let editor = LineEditor { tokens in self.completionCandidates(tokens) }
@@ -108,6 +123,10 @@ final class Repl {
         case "presets":
             let names = PresetStore.list()
             print(names.isEmpty ? "  (no presets)" : "  " + names.joined(separator: "   "))
+
+        case "forget":
+            SessionStore.clear()
+            print("  session cleared — next launch starts with an empty mix")
 
         case "open":
             try handleOpen()
@@ -294,6 +313,42 @@ final class Repl {
     private func captureTokens() -> [String] { (0..<catalog.captureDevices.count).map { "C\($0)" } }
     private func inputIds() -> [String] { engine.inputList.map(\.id) }
 
+    // MARK: - Session restore
+
+    /// Restore the auto-saved session at startup. Never crashes: a missing/corrupt/newer file
+    /// degrades to an empty mix with a clear message. Reuses `engine.applyConfig`, which already
+    /// skips unavailable devices gracefully (returns them as warnings).
+    private func restoreSession() {
+        switch SessionStore.tryLoad() {
+        case .none:
+            return   // first run / cleared — start with an empty mix, nothing to report
+
+        case .corrupt(let detail):
+            SessionStore.backupCorrupt()
+            print("WARN: previous session is unreadable (\(detail)) — ignored, " +
+                  "moved to \(SessionStore.path).bak. Starting with an empty mix.")
+
+        case .tooNew(let v):
+            print("WARN: session file is from a newer version (v\(v)) — not loaded to avoid " +
+                  "misconfiguration (file kept). Starting with an empty mix.")
+
+        case .ok(let config):
+            let total = config.inputs.count
+            print("Restoring previous session (\(total) input\(total == 1 ? "" : "s"))...")
+            do {
+                let warnings = try engine.applyConfig(config, catalog: catalog)
+                for w in warnings { print("  \(w)") }
+                let restored = engine.inputList.count
+                if restored < total {
+                    print("  \(restored)/\(total) inputs restored (\(total - restored) skipped — " +
+                          "device(s) not connected; kept in session for next time)")
+                }
+            } catch {
+                print("WARN: could not fully restore session: \(error). Starting with what loaded.")
+            }
+        }
+    }
+
     // MARK: - Banner / help
 
     private func printBanner() {
@@ -325,11 +380,14 @@ final class Repl {
           save <name>                   save current inputs + monitor as a preset
           load <name>                   load a preset (replaces the current setup)
           presets                       list saved presets
+          forget                        clear the auto-saved session (next launch starts empty)
           open                          open the recordings/ folder in Finder
           help                          this help
           quit | exit                   shut down cleanly
 
         Press <Tab> to auto-complete commands, sub-commands, device ids (R0/C0..) and input ids.
+        The mixer auto-saves your setup and restores it on next launch ('forget' to clear,
+        run with --no-restore to skip restoring once).
         """)
     }
 }

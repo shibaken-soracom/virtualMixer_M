@@ -48,6 +48,14 @@ final class MixerEngine {
     var recordingPath: String { recorder.outputPath }
     var recordedFrames: Int { recorder.framesWritten }
 
+    /// Called after any change that affects `exportConfig()` (inputs added/removed, volume, mute
+    /// state, monitor selection). The host sets this to auto-persist the session. Suppressed during
+    /// `applyConfig` (which fires once at the end instead) and during `dispose` (so teardown never
+    /// persists an emptied state).
+    var onChange: (() -> Void)?
+    private var suspendChange = false
+    private func raiseChange() { if !suspendChange { onChange?() } }
+
     func input(_ id: String) -> InputSource? { inputs.first { $0.id == id } }
 
     // MARK: - Engine lifecycle
@@ -74,17 +82,20 @@ final class MixerEngine {
                        format: input.sourceNode.outputFormat(forBus: 0))
         inputs.append(input)
         try ensureRunning()
+        raiseChange()
         return input
     }
 
     func setVolume(_ id: String, _ volume: Float) throws {
         guard let input = input(id) else { throw SimpleError("no input '\(id)'") }
         input.setVolume(volume)
+        raiseChange()
     }
 
     func enable(_ id: String, _ on: Bool) throws {
         guard let input = input(id) else { throw SimpleError("no input '\(id)'") }
         input.setEnabled(on)
+        raiseChange()
     }
 
     func removeInput(_ id: String) throws {
@@ -94,6 +105,7 @@ final class MixerEngine {
         let input = inputs.remove(at: idx)
         engine.detach(input.sourceNode)
         input.teardown()
+        raiseChange()
     }
 
     func clearInputs() {
@@ -103,6 +115,7 @@ final class MixerEngine {
         }
         inputs.removeAll()
         nextInputNumber = 0
+        raiseChange() // suppressed when called from applyConfig; covers any future direct callers
     }
 
     // MARK: - Monitor
@@ -123,6 +136,7 @@ final class MixerEngine {
         monitorUID = uid
         monitorName = name
         try ensureRunning()
+        raiseChange()
     }
 
     /// Mute the audible monitor while keeping the engine clocked (recording continues).
@@ -130,6 +144,7 @@ final class MixerEngine {
         engine.mainMixerNode.outputVolume = 0
         monitorUID = nil
         monitorName = nil
+        raiseChange()
     }
 
     // MARK: - Recording
@@ -214,50 +229,63 @@ final class MixerEngine {
             InputConfig(kind: $0.kind.rawValue, deviceId: $0.deviceUID,
                         deviceName: $0.deviceName, volume: $0.volume, enabled: $0.enabled)
         }
-        return MixerConfig(version: 1, monitor: monitor, inputs: configs)
+        return MixerConfig(version: SessionStore.currentVersion, monitor: monitor, inputs: configs)
     }
 
     /// Replace the current setup from a preset. Returns human-readable warnings (skipped inputs).
     @discardableResult
     func applyConfig(_ config: MixerConfig, catalog: DeviceCatalog) throws -> [String] {
-        monitorOff()
-        clearInputs()
+        // Suppress per-step change events while rebuilding; persist once at the end so a manual
+        // 'load' saves the result, but the startup restore (run before the host subscribes) does not.
+        suspendChange = true
         var warnings: [String] = []
+        do {
+            monitorOff()
+            clearInputs()
 
-        for ic in config.inputs {
-            let kind = SourceKind(rawValue: ic.kind) ?? .capture
-            switch kind {
-            case .loopback:
-                // System taps are global; recreate one and keep the stored display name/uid.
-                let input = try addInput(kind: .loopback, backend: ProcessTap(),
-                                         deviceUID: ic.deviceId, deviceName: ic.deviceName)
-                input.setVolume(ic.volume)
-                input.setEnabled(ic.enabled)
-            case .capture:
-                guard let dev = catalog.findCapture(uid: ic.deviceId, name: ic.deviceName) else {
-                    warnings.append("skipped mic '\(ic.deviceName)' (device not found)")
-                    continue
+            for ic in config.inputs {
+                let kind = SourceKind(rawValue: ic.kind) ?? .capture
+                switch kind {
+                case .loopback:
+                    // System taps are global; recreate one and keep the stored display name/uid.
+                    let input = try addInput(kind: .loopback, backend: ProcessTap(),
+                                             deviceUID: ic.deviceId, deviceName: ic.deviceName)
+                    input.setVolume(ic.volume)
+                    input.setEnabled(ic.enabled)
+                case .capture:
+                    guard let dev = catalog.findCapture(uid: ic.deviceId, name: ic.deviceName) else {
+                        warnings.append("skipped mic '\(ic.deviceName)' (device not found)")
+                        continue
+                    }
+                    let input = try addInput(kind: .capture, backend: MicInput(deviceID: dev.id),
+                                             deviceUID: dev.uid, deviceName: dev.name)
+                    input.setVolume(ic.volume)
+                    input.setEnabled(ic.enabled)
                 }
-                let input = try addInput(kind: .capture, backend: MicInput(deviceID: dev.id),
-                                         deviceUID: dev.uid, deviceName: dev.name)
-                input.setVolume(ic.volume)
-                input.setEnabled(ic.enabled)
             }
-        }
 
-        if let m = config.monitor {
-            if let dev = catalog.findRender(uid: m.id, name: m.name) {
-                try setMonitor(deviceID: dev.id, uid: dev.uid, name: dev.name)
-            } else {
-                warnings.append("skipped monitor '\(m.name)' (device not found)")
+            if let m = config.monitor {
+                if let dev = catalog.findRender(uid: m.id, name: m.name) {
+                    try setMonitor(deviceID: dev.id, uid: dev.uid, name: dev.name)
+                } else {
+                    warnings.append("skipped monitor '\(m.name)' (device not found)")
+                }
             }
+        } catch {
+            suspendChange = false
+            throw error
         }
+        suspendChange = false
+        raiseChange() // persist the applied config once (no-op at startup, before the host subscribes)
         return warnings
     }
 
     // MARK: - Teardown
 
     func dispose() {
+        // Teardown must never persist: suppress change events so the emptying below cannot
+        // overwrite the saved session with a blank state.
+        suspendChange = true
         if recorder.isRecording { _ = recStop() }
         engine.stop()
         clearInputs()
