@@ -17,7 +17,6 @@ final class Repl {
 
     func run(restore: Bool = true) {
         printBanner()
-        catalog.print(to: &out)
         printHelp()
 
         // Restore the previous session BEFORE subscribing below, so the restore itself does not
@@ -27,6 +26,9 @@ final class Repl {
         } else {
             print("(--no-restore: skipping session restore)")
         }
+
+        // Print the device list after restore so the '*' marks reflect any restored inputs.
+        catalog.print(to: &out, addedInputUIDs: engine.inputDeviceUIDs)
 
         // From here on, auto-save the live state on every change (atomic write; failures non-fatal).
         engine.onChange = { [weak self] in
@@ -55,11 +57,11 @@ final class Repl {
     private func handle(_ parts: [String], line: String) throws -> Bool {
         switch parts[0].lowercased() {
         case "devices":
-            catalog.print(to: &out)
+            catalog.print(to: &out, addedInputUIDs: engine.inputDeviceUIDs)
 
         case "refresh":
             catalog.refresh()
-            catalog.print(to: &out)
+            catalog.print(to: &out, addedInputUIDs: engine.inputDeviceUIDs)
 
         case "add-input":
             try handleAddInput(parts)

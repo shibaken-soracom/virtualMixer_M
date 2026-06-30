@@ -44,6 +44,9 @@ final class MixerEngine {
     }
 
     var inputList: [InputSource] { inputs }
+
+    /// UIDs of all added inputs - used to mark them in the device list.
+    var inputDeviceUIDs: Set<String> { Set(inputs.map { $0.deviceUID }) }
     var isRecording: Bool { recorder.isRecording }
     var recordingPath: String { recorder.outputPath }
     var recordedFrames: Int { recorder.framesWritten }

@@ -66,7 +66,7 @@ quit
 
 | Command | Description |
 |---|---|
-| `devices` | list render (`R0..`) and capture (`C0..`) devices; `*` = system default |
+| `devices` | list render (`R0..`) and capture (`C0..`) devices; `*` = added as input |
 | `refresh` | re-enumerate devices |
 | `add-input loopback [Rn]` | add a system-audio (loopback) input |
 | `add-input mic Cn` | add a microphone / line capture input |

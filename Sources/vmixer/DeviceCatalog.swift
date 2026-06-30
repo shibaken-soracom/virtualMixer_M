@@ -15,12 +15,10 @@ struct AudioDevice {
 /// Enumerates Core Audio devices and assigns stable per-session indices: render
 /// (output-capable) devices are `R0, R1, …` and capture (input-capable) devices `C0, C1, …`.
 /// A combo device with both input and output streams appears in both lists. Mirrors the
-/// Windows `DeviceCatalog` (R/C indexing, default markers, find-by-UID-then-name).
+/// Windows `DeviceCatalog` (R/C indexing, added-input markers, find-by-UID-then-name).
 final class DeviceCatalog {
     private(set) var renderDevices: [AudioDevice] = []
     private(set) var captureDevices: [AudioDevice] = []
-    private(set) var defaultRenderUID: String?
-    private(set) var defaultCaptureUID: String?
 
     init() { refresh() }
 
@@ -37,8 +35,6 @@ final class DeviceCatalog {
             if device.outputChannels > 0 { renderDevices.append(device) }
             if device.inputChannels > 0 { captureDevices.append(device) }
         }
-        defaultRenderUID = (try? defaultOutputDeviceID()).map(uid(for:)) ?? nil
-        defaultCaptureUID = (try? defaultInputDeviceID()).map(uid(for:)) ?? nil
     }
 
     // MARK: - Lookup
@@ -60,19 +56,20 @@ final class DeviceCatalog {
 
     // MARK: - Printing
 
-    func print(to out: inout some TextOutputStream) {
+    func print(to out: inout some TextOutputStream, addedInputUIDs: Set<String> = []) {
         Swift.print("Render devices (output — loopback source / monitor):", to: &out)
         if renderDevices.isEmpty { Swift.print("  (none)", to: &out) }
         for (i, d) in renderDevices.enumerated() {
-            let star = d.uid == defaultRenderUID ? "*" : " "
+            let star = addedInputUIDs.contains(d.uid) ? "*" : " "
             Swift.print("  R\(i) \(star) \(d.name)  [\(d.outputChannels)ch \(Int(d.sampleRate))Hz]", to: &out)
         }
         Swift.print("Capture devices (input — mic / line):", to: &out)
         if captureDevices.isEmpty { Swift.print("  (none)", to: &out) }
         for (i, d) in captureDevices.enumerated() {
-            let star = d.uid == defaultCaptureUID ? "*" : " "
+            let star = addedInputUIDs.contains(d.uid) ? "*" : " "
             Swift.print("  C\(i) \(star) \(d.name)  [\(d.inputChannels)ch \(Int(d.sampleRate))Hz]", to: &out)
         }
+        Swift.print("  (* = added as input)", to: &out)
     }
 
     // MARK: - Reading a device
