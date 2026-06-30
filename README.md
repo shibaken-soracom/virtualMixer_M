@@ -82,11 +82,18 @@ quit
 | `levels` | live per-input dBFS meters (Esc/Enter/q to return) |
 | `complete <text>` | show Tab-completion candidates for a partial command |
 | `save <name>` / `load <name>` / `presets` | manage presets (`presets/<name>.json`) |
+| `forget` | clear the auto-saved session (next launch starts empty) |
 | `help` | in-app help |
 | `quit` / `exit` | shut down cleanly |
 
 `add-input loopback [Rn]` captures **all** system output (Core Audio taps are global, not
 per-device); the optional `Rn` is recorded for display only.
+
+## Session
+
+The mixer auto-saves your inputs + monitor on every change and restores them on the next
+launch. Use `forget` to clear the saved session (next launch starts empty), or launch with
+`--no-restore` to skip restoring once.
 
 ## How it works
 
