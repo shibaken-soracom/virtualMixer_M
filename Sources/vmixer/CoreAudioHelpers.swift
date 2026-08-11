@@ -36,6 +36,34 @@ func processObject(for pid: pid_t) throws -> AudioObjectID {
     return object
 }
 
+/// Read a CFString-valued Core Audio property, or nil when the object doesn't publish one.
+func caGetString(_ object: AudioObjectID,
+                 _ selector: AudioObjectPropertySelector,
+                 scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
+                 element: AudioObjectPropertyElement = kAudioObjectPropertyElementMain) -> String? {
+    var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: element)
+    // The property follows the CF Create rule (returns +1); takeRetainedValue balances it.
+    var result: Unmanaged<CFString>?
+    var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+    let status = withUnsafeMutablePointer(to: &result) {
+        AudioObjectGetPropertyData(object, &address, 0, nil, &size, $0)
+    }
+    guard status == noErr, let cf = result else { return nil }
+    let string = cf.takeRetainedValue() as String
+    return string.isEmpty ? nil : string
+}
+
+/// Per-channel names of a device's input scope, e.g. "MIC/LINE/INST 1" … "LOOPBACK Right".
+/// Channels the driver leaves unnamed come back as "channel N".
+func inputChannelNames(_ device: AudioObjectID, count: Int) -> [String] {
+    guard count > 0 else { return [] }
+    return (1...count).map { channel in
+        caGetString(device, kAudioObjectPropertyElementName,
+                    scope: kAudioObjectPropertyScopeInput,
+                    element: AudioObjectPropertyElement(channel)) ?? "channel \(channel)"
+    }
+}
+
 /// An error carrying a Core Audio `OSStatus` and the operation that produced it.
 struct CAError: Error, CustomStringConvertible {
     let status: OSStatus

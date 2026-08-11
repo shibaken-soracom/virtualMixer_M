@@ -74,12 +74,14 @@ final class MixerEngine {
 
     @discardableResult
     func addInput(kind: SourceKind, backend: CaptureBackend,
-                  deviceUID: String, deviceName: String) throws -> InputSource {
+                  deviceUID: String, deviceName: String,
+                  channels: [Int]? = nil) throws -> InputSource {
         let format = try backend.start()
         let id = "i\(nextInputNumber)"
         nextInputNumber += 1
         let input = InputSource(id: id, kind: kind, deviceUID: deviceUID,
-                                deviceName: deviceName, backend: backend, format: format)
+                                deviceName: deviceName, backend: backend, format: format,
+                                channels: channels)
         engine.attach(input.sourceNode)
         engine.connect(input.sourceNode, to: mixNode,
                        format: input.sourceNode.outputFormat(forBus: 0))
@@ -230,7 +232,8 @@ final class MixerEngine {
         let monitor = monitorUID.map { DeviceRef(id: $0, name: monitorName ?? "") }
         let configs = inputs.map {
             InputConfig(kind: $0.kind.rawValue, deviceId: $0.deviceUID,
-                        deviceName: $0.deviceName, volume: $0.volume, enabled: $0.enabled)
+                        deviceName: $0.deviceName, volume: $0.volume, enabled: $0.enabled,
+                        channels: $0.channels)
         }
         return MixerConfig(version: SessionStore.currentVersion, monitor: monitor, inputs: configs)
     }
@@ -260,8 +263,14 @@ final class MixerEngine {
                         warnings.append("skipped mic '\(ic.deviceName)' (device not found)")
                         continue
                     }
-                    let input = try addInput(kind: .capture, backend: MicInput(deviceID: dev.id),
-                                             deviceUID: dev.uid, deviceName: dev.name)
+                    // Presets written before channel selection existed carry no channel list; give
+                    // them today's default rather than the old capture-everything behaviour, which
+                    // is what folded an interface's loopback channels into the mic.
+                    let channels = ic.channels ?? MicInput.defaultChannels(inputChannels: dev.inputChannels)
+                    let input = try addInput(kind: .capture,
+                                             backend: MicInput(deviceID: dev.id, channels: channels),
+                                             deviceUID: dev.uid, deviceName: dev.name,
+                                             channels: channels)
                     input.setVolume(ic.volume)
                     input.setEnabled(ic.enabled)
                 }

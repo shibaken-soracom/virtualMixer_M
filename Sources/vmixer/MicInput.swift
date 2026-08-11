@@ -42,6 +42,8 @@ final class MicInput: CaptureBackend {
     private(set) var format: CaptureFormat
 
     private let deviceID: AudioObjectID
+    /// 1-based hardware input channels to capture, or nil for "every channel the device exposes".
+    private let channelSelection: [Int]?
     private var unit: AudioUnit?
     private var context: UnsafeMutablePointer<MicContext>?
     private var scratch: UnsafeMutablePointer<Float>?
@@ -51,10 +53,24 @@ final class MicInput: CaptureBackend {
     private static let inputBus: AudioUnitElement = 1   // AUHAL input bus
     private static let outputBus: AudioUnitElement = 0
 
-    init(deviceID: AudioObjectID) {
+    /// `channels` are 1-based hardware input channel numbers (e.g. `[1, 2]`); nil captures all of
+    /// them, which is only what you want on a plain 1–2 channel mic.
+    init(deviceID: AudioObjectID, channels: [Int]? = nil) {
         self.deviceID = deviceID
+        self.channelSelection = channels
         format = CaptureFormat(sampleRate: 48000, channels: 1)
         ring = RingBuffer(minFloats: 48000 * 2)
+    }
+
+    /// Default channel selection for a device with `inputChannels` hardware inputs.
+    ///
+    /// Multichannel interfaces expose far more than the mic you plugged in — ADAT, S/PDIF and, on
+    /// units like the AudioFuse Studio, a hardware LOOPBACK pair carrying the computer's own
+    /// playback. Capturing all of them folds system audio (and, when monitoring back to the same
+    /// interface, a feedback loop) into the "mic" input, so default to the first pair and let the
+    /// user pick explicitly with `add-input mic Cn <channels>`.
+    static func defaultChannels(inputChannels: Int) -> [Int]? {
+        inputChannels > 2 ? [1, 2] : nil
     }
 
     @discardableResult
@@ -96,8 +112,24 @@ final class MicInput: CaptureBackend {
         try checkCA(AudioUnitGetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input,
                                          Self.inputBus, &hw, &size),
                     "get hardware StreamFormat")
-        let channels = max(Int(hw.mChannelsPerFrame), 1)
+        let hwChannels = max(Int(hw.mChannelsPerFrame), 1)
         let sampleRate = hw.mSampleRate > 0 ? hw.mSampleRate : 48000
+
+        // 4b. Channel selection: a channel map on the *output* side of bus 1 has one entry per
+        //     client channel holding the 0-based hardware input it is sourced from. Without it the
+        //     client format takes every hardware channel and the mixer downmixes them all.
+        if let selection = channelSelection {
+            guard !selection.isEmpty else { throw SimpleError("no capture channels selected") }
+            if let bad = selection.first(where: { $0 < 1 || $0 > hwChannels }) {
+                throw SimpleError("channel \(bad) out of range (device has \(hwChannels) input channel(s))")
+            }
+            var map = selection.map { Int32($0 - 1) }
+            try checkCA(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_ChannelMap,
+                                             kAudioUnitScope_Output, Self.inputBus, &map,
+                                             UInt32(MemoryLayout<Int32>.size * map.count)),
+                        "set ChannelMap")
+        }
+        let channels = channelSelection?.count ?? hwChannels
         format = CaptureFormat(sampleRate: sampleRate, channels: channels)
 
         // 5. Ask the unit to hand us interleaved float32 at the same rate (output scope, bus 1).

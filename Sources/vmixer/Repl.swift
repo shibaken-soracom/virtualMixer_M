@@ -10,9 +10,9 @@ final class Repl {
     private var out = StdoutStream()
 
     private let commands = [
-        "devices", "refresh", "add-input", "inputs", "mute", "unmute", "remove-input", "vol",
-        "monitor", "rec", "status", "levels", "complete", "save", "load", "presets", "forget",
-        "open", "help", "quit", "exit",
+        "devices", "refresh", "channels", "add-input", "inputs", "mute", "unmute", "remove-input",
+        "vol", "monitor", "rec", "status", "levels", "complete", "save", "load", "presets",
+        "forget", "open", "help", "quit", "exit",
     ]
 
     func run(restore: Bool = true) {
@@ -63,6 +63,9 @@ final class Repl {
             catalog.refresh()
             catalog.print(to: &out, addedInputUIDs: engine.inputDeviceUIDs)
 
+        case "channels":
+            try handleChannels(parts)
+
         case "add-input":
             try handleAddInput(parts)
 
@@ -71,7 +74,7 @@ final class Repl {
             if list.isEmpty { print("  (no inputs — use 'add-input')") }
             for s in list {
                 let state = s.dead ? "DEAD" : (s.enabled ? "on" : "muted")
-                print("  \(s.id)  [\(state)]  \(s.kind.rawValue.padding(toLength: 8, withPad: " ", startingAt: 0))  vol \(Int(s.volume * 100))%  \(s.deviceName)")
+                print("  \(s.id)  [\(state)]  \(s.kind.rawValue.padding(toLength: 8, withPad: " ", startingAt: 0))  vol \(Int(s.volume * 100))%  \(s.deviceName)\(channelSuffix(s.channels))")
             }
 
         case "mute":
@@ -163,15 +166,69 @@ final class Repl {
             print("  added \(input.id) (loopback) <- \(name)")
 
         case "mic":
-            try require(parts.count == 3, "usage: add-input mic Cn")
+            try require(parts.count == 3 || parts.count == 4, Self.micUsage)
             let c = try resolveCapture(parts[2])
-            let input = try engine.addInput(kind: .capture, backend: MicInput(deviceID: c.id),
-                                            deviceUID: c.uid, deviceName: c.name)
-            print("  added \(input.id) (mic) <- \(c.name)")
+            let channels = try parseChannelSpec(parts.count == 4 ? parts[3] : nil, device: c, token: parts[2])
+            let input = try engine.addInput(kind: .capture,
+                                            backend: MicInput(deviceID: c.id, channels: channels),
+                                            deviceUID: c.uid, deviceName: c.name,
+                                            channels: channels)
+            print("  added \(input.id) (mic) <- \(c.name)\(channelSuffix(channels, of: c.inputChannels))")
+            if channels != nil && parts.count == 3 {
+                print("  (defaulted to the first 2 of \(c.inputChannels) input channels — " +
+                      "'channels \(parts[2])' lists them, 'add-input mic \(parts[2]) <ch>' picks others)")
+            }
 
         default:
-            throw SimpleError("usage: add-input loopback [Rn] | add-input mic Cn")
+            throw SimpleError("usage: add-input loopback [Rn] | \(Self.micUsage)")
         }
+    }
+
+    private static let micUsage =
+        "usage: add-input mic Cn [channels]   (channels: 1-2 | 3 | 1,3-4 | all)"
+
+    /// List a capture device's per-channel names — the way to find out which pair is the mic and
+    /// which is an interface's loopback/ADAT return before picking channels.
+    private func handleChannels(_ parts: [String]) throws {
+        try require(parts.count == 2, "usage: channels Cn")
+        let c = try resolveCapture(parts[1])
+        print("  \(c.name) — \(c.inputChannels) input channel(s):")
+        for (i, name) in inputChannelNames(c.id, count: c.inputChannels).enumerated() {
+            print(String(format: "    %2d  %@", i + 1, name))
+        }
+    }
+
+    /// Parse a channel spec: "1-2" (range), "1,3-4" (list), "3" (single) or "all" (no selection).
+    /// A nil/empty spec falls back to `MicInput.defaultChannels`.
+    private func parseChannelSpec(_ spec: String?, device: AudioDevice, token: String) throws -> [Int]? {
+        guard let spec, !spec.isEmpty else {
+            return MicInput.defaultChannels(inputChannels: device.inputChannels)
+        }
+        if spec.lowercased() == "all" { return nil }
+
+        var channels: [Int] = []
+        for piece in spec.split(separator: ",") {
+            let bounds = piece.split(separator: "-", maxSplits: 1).map(String.init)
+            guard let low = Int(bounds[0]), low >= 1 else { throw SimpleError(Self.micUsage) }
+            if bounds.count == 2 {
+                guard let high = Int(bounds[1]), high >= low else { throw SimpleError(Self.micUsage) }
+                channels.append(contentsOf: low...high)
+            } else {
+                channels.append(low)
+            }
+        }
+        guard !channels.isEmpty else { throw SimpleError(Self.micUsage) }
+        if let bad = channels.first(where: { $0 > device.inputChannels }) {
+            throw SimpleError("channel \(bad) out of range — '\(device.name)' has " +
+                              "\(device.inputChannels) input channel(s) (try 'channels \(token)')")
+        }
+        return channels
+    }
+
+    private func channelSuffix(_ channels: [Int]?, of total: Int? = nil) -> String {
+        guard let channels, !channels.isEmpty else { return "" }
+        let of = total.map { " of \($0)" } ?? ""
+        return "  [ch \(InputSource.describeChannels(channels))\(of)]"
     }
 
     private func handleMonitor(_ parts: [String]) throws {
@@ -244,7 +301,7 @@ final class Repl {
         print("  inputs:     \(engine.inputList.count)")
         for s in engine.inputList {
             let state = (s.dead ? "DEAD" : (s.enabled ? "on" : "muted")).padding(toLength: 5, withPad: " ", startingAt: 0)
-            print("    \(s.id)  [\(state)]  \(s.kind.rawValue.padding(toLength: 8, withPad: " ", startingAt: 0))  vol \(Int(s.volume * 100))%  \(s.deviceName)")
+            print("    \(s.id)  [\(state)]  \(s.kind.rawValue.padding(toLength: 8, withPad: " ", startingAt: 0))  vol \(Int(s.volume * 100))%  \(s.deviceName)\(channelSuffix(s.channels))")
         }
     }
 
@@ -295,7 +352,10 @@ final class Repl {
                 default: return []
                 }
             }
+            if slot == 3, tokens[1].lowercased() == "mic" { return channelSpecTokens(tokens[2]) }
             return []
+        case "channels":
+            return slot == 1 ? captureTokens() : []
         case "mute", "unmute", "remove-input":
             return slot == 1 ? inputIds() : []
         case "vol":
@@ -309,6 +369,19 @@ final class Repl {
         default:
             return []
         }
+    }
+
+    /// Channel-spec suggestions for `add-input mic Cn <here>`: consecutive pairs of the device's
+    /// inputs, plus "all". Falls back to just "all" when the device token doesn't resolve.
+    private func channelSpecTokens(_ deviceToken: String) -> [String] {
+        guard let device = try? resolveCapture(deviceToken), device.inputChannels > 2 else { return ["all"] }
+        var tokens: [String] = []
+        var channel = 1
+        while channel + 1 <= device.inputChannels {
+            tokens.append("\(channel)-\(channel + 1)")
+            channel += 2
+        }
+        return tokens + ["all"]
     }
 
     private func renderTokens() -> [String] { (0..<catalog.renderDevices.count).map { "R\($0)" } }
@@ -367,8 +440,10 @@ final class Repl {
         Commands:
           devices                       list render (R0..) and capture (C0..) devices
           refresh                       re-enumerate devices
+          channels Cn                   list a capture device's input channel names
           add-input loopback [Rn]       add a system-audio (loopback) input
-          add-input mic Cn              add a microphone / line capture input
+          add-input mic Cn [channels]   add a mic / line input, optionally picking channels
+                                        (1-2 | 3 | 1,3-4 | all; default: first 2 channels)
           inputs                        list current mixer inputs
           mute <id>                     drop an input out of the mix (keeps it; un-mute is instant)
           unmute <id>                   route a muted input back into the mix

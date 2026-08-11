@@ -30,6 +30,8 @@ final class InputSource {
     let format: CaptureFormat
     let backend: CaptureBackend
     let sourceNode: AVAudioSourceNode
+    /// 1-based hardware channels this input captures, or nil when it takes the device as-is.
+    let channels: [Int]?
 
     private(set) var enabled = true
     private(set) var volume: Float = 1.0          // 0.0 ... 2.0 (1.0 = unity)
@@ -46,13 +48,14 @@ final class InputSource {
     var lastPeak: Float { peakPtr.pointee }
 
     init(id: String, kind: SourceKind, deviceUID: String, deviceName: String,
-         backend: CaptureBackend, format: CaptureFormat) {
+         backend: CaptureBackend, format: CaptureFormat, channels: [Int]? = nil) {
         self.id = id
         self.kind = kind
         self.deviceUID = deviceUID
         self.deviceName = deviceName
         self.backend = backend
         self.format = format
+        self.channels = channels
 
         let channels = max(format.channels, 1)
         let maxFrames = 8192
@@ -91,6 +94,20 @@ final class InputSource {
             pPtr.pointee = peak
             return noErr
         }
+    }
+
+    /// Render a channel selection compactly: `[1, 2]` → "1-2", `[1, 3, 4]` → "1,3-4".
+    static func describeChannels(_ channels: [Int]) -> String {
+        var parts: [String] = []
+        var i = 0
+        let sorted = channels.sorted()
+        while i < sorted.count {
+            var j = i
+            while j + 1 < sorted.count, sorted[j + 1] == sorted[j] + 1 { j += 1 }
+            parts.append(i == j ? "\(sorted[i])" : "\(sorted[i])-\(sorted[j])")
+            i = j + 1
+        }
+        return parts.joined(separator: ",")
     }
 
     /// Build a non-interleaved float32 format for the engine. `AVAudioFormat(commonFormat:

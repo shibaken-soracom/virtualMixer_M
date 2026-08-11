@@ -68,8 +68,9 @@ quit
 |---|---|
 | `devices` | list render (`R0..`) and capture (`C0..`) devices; `*` = added as input |
 | `refresh` | re-enumerate devices |
+| `channels Cn` | list a capture device's input channel names (`MIC/LINE/INST 1`, `LOOPBACK Left`, …) |
 | `add-input loopback [Rn]` | add a system-audio (loopback) input |
-| `add-input mic Cn` | add a microphone / line capture input |
+| `add-input mic Cn [channels]` | add a microphone / line capture input, optionally picking channels (`1-2`, `3`, `1,3-4`, `all`) |
 | `inputs` | list current mixer inputs (id / state / volume / device) |
 | `mute <id>` | drop an input out of the mix without removing it (un-mute is instant; volume/id kept) |
 | `unmute <id>` | route a muted input back into the mix |
@@ -88,6 +89,24 @@ quit
 
 `add-input loopback [Rn]` captures **all** system output (Core Audio taps are global, not
 per-device); the optional `Rn` is recorded for display only.
+
+### Mic channels on multichannel interfaces
+
+An audio interface publishes every input it has as one device — an AudioFuse Studio is a single
+20-channel capture device covering mic/line 1-4, phono, Bluetooth, S/PDIF, ADAT **and a hardware
+`LOOPBACK` pair that carries the computer's own playback**. Taking the device as-is would sum all
+of them into the mix, so the system audio you added as a loopback input would come back a second
+time through the "mic" (and, if you also `monitor` to that interface, loop back on itself).
+
+`add-input mic Cn` therefore captures only the **first two channels** of a device with more than
+two inputs, and mic inputs remember their selection in presets and the auto-saved session. Run
+`channels Cn` to see what each channel is, then pick explicitly:
+
+```text
+channels C1                 # 1 MIC/LINE/INST 1 … 19 LOOPBACK Left, 20 LOOPBACK Right
+add-input mic C1 3-4        # capture the mic plugged into inputs 3/4
+add-input mic C1 all        # old behaviour: every channel, downmixed
+```
 
 ## Session
 

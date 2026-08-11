@@ -15,9 +15,12 @@ struct InputConfig: Codable {
     let deviceName: String
     let volume: Float
     let enabled: Bool
+    /// 1-based hardware capture channels (macOS-only extension). Omitted for loopback inputs and
+    /// for devices taken as-is; absent in files written by the Windows tool or by older builds.
+    let channels: [Int]?
     enum CodingKeys: String, CodingKey {
         case kind = "Kind", deviceId = "DeviceId", deviceName = "DeviceName",
-             volume = "Volume", enabled = "Enabled"
+             volume = "Volume", enabled = "Enabled", channels = "Channels"
     }
 }
 
