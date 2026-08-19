@@ -31,7 +31,7 @@ final class MixerEngine {
     private var recordWriter: Thread?
     private var recordDone: DispatchSemaphore?
 
-    init(bitRate: UInt32 = 192_000) {
+    init(bitRate: UInt32 = 64_000) {
         recordBitRate = bitRate
         engine.attach(mixNode)
         engine.connect(mixNode, to: engine.mainMixerNode, format: Self.mixFormat)

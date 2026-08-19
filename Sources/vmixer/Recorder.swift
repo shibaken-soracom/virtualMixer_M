@@ -16,7 +16,7 @@ final class Recorder {
     private var channels = 2
     private let defaultBitRate: UInt32
 
-    init(bitRate: UInt32 = 192_000) {
+    init(bitRate: UInt32 = 64_000) {
         self.defaultBitRate = bitRate
     }
 
