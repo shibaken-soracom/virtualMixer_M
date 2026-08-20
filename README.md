@@ -1,7 +1,8 @@
 # vmixer (macOS)
 
-A CLI virtual audio mixer for macOS — the native counterpart of the Windows tool in
-[`../windows`](../windows). It captures **system (output) audio** via Core Audio process
+A CLI virtual audio mixer for macOS — the native counterpart of the Windows tool
+[shibaken-soracom/virtualMixer](https://github.com/shibaken-soracom/virtualMixer).
+It captures **system (output) audio** via Core Audio process
 taps plus one or more **microphone / line inputs**, mixes them with per-input volume, and
 lets you **record the mix to M4A (AAC)** and/or **monitor** it live through another output
 device.
@@ -11,6 +12,12 @@ Uses only Apple frameworks (Core Audio + AVFoundation) — **no virtual audio dr
 
 > **Scope:** like the Windows tool, the mix goes to a **recording** and/or **live monitor**
 > only — it is not exposed as a virtual microphone other apps can select.
+
+> **Sibling project:** a Windows version lives at
+> [shibaken-soracom/virtualMixer](https://github.com/shibaken-soracom/virtualMixer).
+> Both provide essentially the same features and commands, but the implementations are
+> entirely separate — each is built on its OS-native audio stack (Core Audio /
+> AVFoundation here vs. WASAPI / Media Foundation on Windows) and shares no code.
 
 ## Requirements
 
